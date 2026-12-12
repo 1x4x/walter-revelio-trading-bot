@@ -4,6 +4,8 @@
 @using Microsoft.JSInterop
 @inject MarketStore Store
 @inject IJSRuntime JS
+@inject IgTrading Trading
+@implements IAsyncDisposable
 
 <PageTitle>Turtle Desk · Breakout replay</PageTitle>
 
@@ -16,6 +18,25 @@
             <label class="upload">↑ &nbsp; Import JSON<InputFile OnChange="Import" accept=".json,application/json" disabled="@busy" /></label>
         </div>
     </div>
+
+    <section class="panel feed">
+        <div><h2>IG Markets · @ig.Mode</h2><p>@ig.Status@if (ig.Updated is DateTimeOffset updated){<span> · Updated @updated.ToString("yyyy-MM-dd HH:mm") UTC</span>}</p></div>
+        <label>Chart source
+            <select value="@igEpic" @onchange="SelectMarket">
+                <option value="">Local candles</option>
+                @foreach (var entry in ig.Markets)
+                {
+                    <option value="@entry.Symbol">@Trading.Label(entry.Symbol)</option>
+                }
+            </select>
+        </label>
+        <label>Replay rules
+            <select value="@(confirmed ? "true" : "false")" @onchange="SelectReplay">
+                <option value="false">Original breakout</option>
+                <option value="true">Confirmed breakout</option>
+            </select>
+        </label>
+    </section>
 
     @if (message is not null)
     {
@@ -53,7 +74,7 @@
         </section>
 
         <section class="panel ledger">
-            <div class="panel-head"><div><h2>Trade ledger</h2><p>Long only · maximum 1 open position</p></div></div>
+            <div class="panel-head"><div><h2>Trade ledger</h2><p>Simulated fills · long only · maximum 1 open position</p></div></div>
             @if (replay.Trades.Length == 0)
             {
                 <p class="empty">No trades yet. A breakout requires 20 completed sessions.</p>
@@ -77,34 +98,106 @@
             <p>Set daily to true for one candle per UTC date, or false for intraday candles timestamped at their opening, with an explicit UTC offset. Intraday candles should fit inside a session. Import replaces the active dataset.</p>
             <pre>{"symbol":"EXAMPLE","daily":true,"candles":[{"time":"2025-01-01T00:00:00Z","open":100,"high":103,"low":99,"close":102}]}</pre>
             <p>Include at least 21 candles. The replay buys above the previous 20-session high and exits at the higher of the fixed 2 × Wilder ATR(20) stop and the previous 10-session low. An ambiguous entry candle is modeled as entry first, then stop. Fees and slippage are excluded.</p>
+            <p>Confirmed breakout waits for a close above the breakout and the 30-session moving average, then models entry at the next candle open. Use the same dataset to compare both rule sets.</p>
         </details>
     }
 </main>
 
 @code {
     private Market? market;
+    private Market? localMarket;
     private Replay? replay;
     private ElementReference chart;
     private bool redraw;
     private bool busy;
     private int range = 0;
     private string? message;
+    private string igEpic = "";
+    private bool sourceChosen;
+    private bool confirmed;
+    private IgView ig = new("Demo", "IG is unconfigured", null, []);
+    private readonly CancellationTokenSource updates = new();
+    private Task? refresh;
 
     protected override async Task OnInitializedAsync()
     {
-        try { SetMarket(await Store.ReadAsync()); }
+        ig = Trading.View;
+        try { SetLocal(await Store.ReadAsync()); }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
             message = "Could not read the saved market. Load the demo or import a replacement.";
         }
     }
 
+    private void SetLocal(Market data)
+    {
+        localMarket = data;
+        igEpic = "";
+        SetMarket(data);
+    }
+
     private void SetMarket(Market data)
     {
         market = data;
-        replay = Turtle.Run(data);
+        replay = Turtle.Run(data, confirmed);
         range = data.Candles.Length <= 200 ? 0 : 120;
         redraw = true;
+    }
+
+    private void SelectReplay(ChangeEventArgs args)
+    {
+        confirmed = args.Value?.ToString() == "true";
+        if (market is not null)
+            SetMarket(market);
+    }
+
+    private void SelectMarket(ChangeEventArgs args)
+    {
+        sourceChosen = true;
+        igEpic = args.Value?.ToString() ?? "";
+        var selected = ig.Markets.FirstOrDefault(item => item.Symbol == igEpic) ?? localMarket;
+        if (selected is not null)
+            SetMarket(selected);
+    }
+
+    private async Task RefreshFeedAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(updates.Token))
+            {
+                var latest = Trading.View;
+                await InvokeAsync(() =>
+                {
+                    if (!sourceChosen && igEpic.Length == 0 && latest.Markets.FirstOrDefault() is Market firstMarket)
+                    {
+                        igEpic = firstMarket.Symbol;
+                        SetMarket(firstMarket);
+                    }
+                    var selected = latest.Markets.FirstOrDefault(item => item.Symbol == igEpic);
+                    if (selected is not null && !ReferenceEquals(selected, market))
+                    {
+                        int currentRange = range;
+                        SetMarket(selected);
+                        range = currentRange;
+                    }
+                    else if (igEpic.Length > 0 && selected is null && localMarket is not null)
+                        SetLocal(localMarket);
+                    ig = latest;
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (updates.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await updates.CancelAsync();
+        if (refresh is not null)
+            await refresh;
+        updates.Dispose();
     }
 
     private void SetRange(int count)
@@ -121,7 +214,8 @@
             await using var stream = args.File.OpenReadStream(MarketStore.Limit);
             var data = await MarketStore.ParseAsync(stream);
             await Store.SaveAsync(data);
-            SetMarket(data);
+            sourceChosen = true;
+            SetLocal(data);
             message = $"Imported {data.Candles.Length:N0} candles for {data.Symbol}.";
         }
         catch (InvalidDataException ex) { message = ex.Message; }
@@ -140,7 +234,8 @@
         {
             var data = MarketStore.Demo();
             await Store.SaveAsync(data);
-            SetMarket(data);
+            sourceChosen = true;
+            SetLocal(data);
             message = "Loaded synthetic demo candles.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -152,6 +247,8 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+            refresh = RefreshFeedAsync();
         if (!redraw || market is null || replay is null)
             return;
 

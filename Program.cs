@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.DataProtection;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<MarketStore>();
+builder.Services.AddHttpClient("IG", client => client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton<IgTrading>();
+builder.Services.AddHostedService(services => services.GetRequiredService<IgTrading>());
 builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
 
 // Add services to the container.

@@ -13,55 +13,26 @@ public record Replay(Levels[] Levels, Trade[] Trades);
 
 public static class Turtle
 {
-    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
-
-    public static Replay Run(Market market)
+    public static Replay Run(Market market, bool confirmed = false)
     {
         var candles = market.Candles;
         var levels = new Levels[candles.Length];
         var trades = new List<Trade>();
-        var sessions = new List<Candle>();
+        var sessions = new TurtleSessions(market.Daily);
         Trade? position = null;
-        Candle? current = null;
-        DateOnly? session = null;
-        decimal atr = 0, fixedStop = 0;
-        decimal? breakout = null, trail = null;
+        decimal fixedStop = 0;
+        bool enterNext = false;
 
         for (int i = 0; i < candles.Length; i++)
         {
             var bar = candles[i];
-            var local = TimeZoneInfo.ConvertTime(bar.Time, NewYork);
-            var day = DateOnly.FromDateTime(market.Daily ? bar.Time.UtcDateTime : local.DateTime.AddHours(-17));
-            if (session != day)
-            {
-                if (current is not null)
-                {
-                    decimal range = current.High - current.Low;
-                    if (sessions.Count > 0)
-                    {
-                        decimal previousClose = sessions[^1].Close;
-                        range = Math.Max(range, Math.Max(Math.Abs(current.High - previousClose), Math.Abs(current.Low - previousClose)));
-                    }
-                    sessions.Add(current);
-                    atr = sessions.Count <= 20 ? atr + range / 20 : (atr * 19 + range) / 20;
-                    if (sessions.Count >= 20)
-                        breakout = sessions.TakeLast(20).Max(c => c.High);
-                    if (sessions.Count >= 10)
-                        trail = sessions.TakeLast(10).Min(c => c.Low);
-                }
-                session = day;
-                current = bar;
-            }
-            else
-            {
-                var previous = current!;
-                current = previous with { High = Math.Max(previous.High, bar.High), Low = Math.Min(previous.Low, bar.Low), Close = bar.Close };
-            }
+            var setup = sessions.Add(bar);
 
+            var (breakout, trail, atr, _) = setup;
             bool entered = false;
-            if (position is null && breakout is decimal threshold && bar.High > threshold && atr > 0)
+            if (position is null && (confirmed ? enterNext : breakout is decimal threshold && bar.High > threshold && atr > 0))
             {
-                decimal entry = Math.Max(bar.Open, threshold);
+                decimal entry = confirmed ? bar.Open : Math.Max(bar.Open, breakout!.Value);
                 position = new Trade(i, entry);
                 fixedStop = entry - 2 * atr;
                 entered = true;
@@ -81,6 +52,7 @@ public static class Turtle
                 });
                 position = null;
             }
+            enterNext = confirmed && position is null && setup.Confirmed(bar) && (i == 0 || candles[i - 1].Close <= breakout);
         }
 
         if (position is not null)
