@@ -16,7 +16,10 @@ public sealed class IgOptions
     public IgInstrument[] Markets { get; set; } = [];
 }
 
-public sealed record IgInstrument(string Name, string Epic, string Currency, string Expiry, decimal Size);
+public sealed record IgInstrument(string Name, string Epic, string Currency, string Expiry, decimal Size)
+{
+    public string? Monitor { get; init; }
+}
 
 public sealed class IgClient(HttpClient http, IgOptions options)
 {

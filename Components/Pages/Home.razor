@@ -1,5 +1,6 @@
 
 @page "/"
+@page "/markets/{MonitorSlug}"
 @using TurtleDesk
 @using Microsoft.JSInterop
 @using System.Globalization
@@ -8,21 +9,33 @@
 @inject IgTrading Trading
 @implements IAsyncDisposable
 
-<PageTitle>Turtle Desk · Breakout replay</PageTitle>
+<PageTitle>@(monitor is null ? "Turtle Desk · Breakout replay" : $"{monitor.Name} · Turtle Desk")</PageTitle>
 
-<header class="top"><div class="brand"><span class="logo">↗</span> TURTLE<span class="brand-soft">DESK</span></div><span class="top-label">STRATEGY WORKSPACE</span></header>
+<header class="top"><a href="/" class="brand" aria-label="Turtle Desk dashboard"><span class="logo">↗</span> TURTLE<span class="brand-soft">DESK</span></a><span class="top-label">STRATEGY WORKSPACE</span></header>
 <main>
+    <nav class="monitor-nav" aria-label="Open market monitors in new tabs">
+        @foreach (var entry in MarketMonitor.All)
+        {
+            <a href="@($"/markets/{entry.Slug}")" target="_blank" rel="noopener"
+               aria-current="@(entry == monitor ? "page" : null)">@entry.Name <span aria-hidden="true">↗</span></a>
+        }
+    </nav>
     <div class="intro">
-        <div><div class="eyebrow">STRATEGY REPLAY</div><h1>Turtle Breakout</h1><p>Revelio rules on historical candles</p></div>
-        <div class="actions">
-            <button type="button" class="secondary" @onclick="UseDemo" disabled="@busy">Load demo</button>
-            <label class="upload">↑ &nbsp; Import JSON<InputFile OnChange="Import" accept=".json,application/json" disabled="@busy" /></label>
-        </div>
+        <div><div class="eyebrow">@(MonitorSlug is null ? "STRATEGY REPLAY" : "MARKET MONITOR")</div><h1>@(monitor?.Name ?? (MonitorSlug is null ? "Turtle Breakout" : "Unknown market"))</h1><p>Revelio breakout · historical replay</p></div>
+        @if (MonitorSlug is null)
+        {
+            <div class="actions">
+                <button type="button" class="secondary" @onclick="UseDemo" disabled="@busy">Load demo</button>
+                <label class="upload">↑ &nbsp; Import JSON<InputFile OnChange="Import" accept=".json,application/json" disabled="@busy" /></label>
+            </div>
+        }
     </div>
 
     <section class="panel feed">
         <div><h2>IG Markets · @ig.Mode</h2><p>@ig.Status@if (ig.Updated is DateTimeOffset updated){<span> · Updated @updated.ToString("yyyy-MM-dd HH:mm") UTC</span>}</p></div>
-        <label>Chart source
+        @if (MonitorSlug is null)
+        {
+            <label>Chart source
             <select value="@igEpic" @onchange="SelectMarket">
                 <option value="">Local candles</option>
                 @foreach (var entry in ig.Markets)
@@ -30,7 +43,8 @@
                     <option value="@entry.Symbol">@Trading.Label(entry.Symbol)</option>
                 }
             </select>
-        </label>
+            </label>
+        }
         <label>Replay rules
             <select value="@(confirmed ? "true" : "false")" @onchange="SelectReplay">
                 <option value="false">Original breakout</option>
@@ -38,6 +52,11 @@
             </select>
         </label>
     </section>
+
+    @if (MonitorSlug is not null && market is null)
+    {
+        <p class="notice" role="status">@MonitorMessage</p>
+    }
 
     @if (message is not null)
     {
@@ -59,7 +78,7 @@
 
         <section class="panel chart-panel" aria-label="Price chart">
             <div class="panel-head">
-                <div><h2>@market.Symbol <span class="badge">@(market.Daily ? "DAILY" : "INTRADAY")</span></h2><p>@market.Candles.Length.ToString("N0") candles · @(market.Daily ? "UTC trading dates" : "17:00 New York sessions")</p></div>
+                <div><h2>@market.Symbol <span class="badge">@(monitor is not null ? "HOURLY" : market.Daily ? "DAILY" : "INTRADAY")</span></h2><p>@market.Candles.Length.ToString("N0") candles · @(market.Daily ? "UTC trading dates" : "17:00 New York sessions")@if (monitor is not null){<span> · Last closed @market.Candles[^1].Time.AddHours(1).UtcDateTime.ToString("yyyy-MM-dd HH:mm") UTC</span>}</p></div>
                 <label class="chart-size">Simulated position (SEK)
                     <input type="number" min="1" max="1000000000" step="1" @bind="positionSek" @bind:after="UpdatePositionSize" />
                 </label>
@@ -116,6 +135,10 @@
 </main>
 
 @code {
+    [Parameter] public string? MonitorSlug { get; set; }
+
+    private MarketMonitor? monitor;
+    private string? loadedMonitorSlug;
     private Market? market;
     private Market? localMarket;
     private Replay? replay;
@@ -134,14 +157,66 @@
     private readonly CancellationTokenSource updates = new();
     private Task? refresh;
 
-    protected override async Task OnInitializedAsync()
+    private string MonitorMessage => monitor is null
+        ? "Choose one of the five market monitors above."
+        : Trading.MonitorEpic(monitor) is null
+            ? $"Configure an IG instrument for {monitor.Name} to start this monitor."
+            : $"Waiting for completed IG candles for {monitor.Name}. This page updates automatically.";
+
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        if (!parameters.TryGetValue<string>(nameof(MonitorSlug), out _))
+            MonitorSlug = null;
+        return base.SetParametersAsync(parameters);
+    }
+
+    protected override async Task OnParametersSetAsync()
     {
         ig = Trading.View;
-        try { SetLocal(await Store.ReadAsync()); }
+        if (MonitorSlug is not null)
+        {
+            bool changed = loadedMonitorSlug != MonitorSlug;
+            loadedMonitorSlug = MonitorSlug;
+            if (changed)
+                confirmed = true;
+            monitor = MarketMonitor.All.FirstOrDefault(item =>
+                string.Equals(item.Slug, MonitorSlug, StringComparison.OrdinalIgnoreCase));
+            UpdateMonitor(ig, keepRange: !changed);
+            return;
+        }
+
+        if (localMarket is not null && loadedMonitorSlug is null)
+            return;
+
+        loadedMonitorSlug = null;
+        monitor = null;
+        confirmed = false;
+        market = null;
+        replay = null;
+        try { SetLocal(localMarket ?? await Store.ReadAsync()); }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
             message = "Could not read the saved market. Load the demo or import a replacement.";
         }
+    }
+
+    private void UpdateMonitor(IgView latest, bool keepRange)
+    {
+        string? epic = monitor is null ? null : Trading.MonitorEpic(monitor);
+        var selected = latest.Markets.FirstOrDefault(item => item.Symbol == epic);
+        if (selected is null)
+        {
+            market = null;
+            replay = null;
+            return;
+        }
+        if (ReferenceEquals(selected, market))
+            return;
+
+        int? currentRange = keepRange && market is not null ? range : null;
+        SetMarket(selected);
+        if (currentRange is int previousRange)
+            range = previousRange;
     }
 
     private void SetLocal(Market data)
@@ -185,6 +260,16 @@
                 var latest = Trading.View;
                 await InvokeAsync(() =>
                 {
+                    if (MonitorSlug is not null)
+                    {
+                        UpdateMonitor(latest, keepRange: true);
+                        if (!ReferenceEquals(ig, latest))
+                        {
+                            ig = latest;
+                            StateHasChanged();
+                        }
+                        return;
+                    }
                     if (!sourceChosen && igEpic.Length == 0 && latest.Markets.FirstOrDefault() is Market firstMarket)
                     {
                         igEpic = firstMarket.Symbol;

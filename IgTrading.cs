@@ -18,6 +18,12 @@ public sealed class IgTrading(
     public IgView View => Volatile.Read(ref view);
     public string Label(string epic) => options.Markets.FirstOrDefault(m => m.Epic == epic)?.Name ?? epic;
 
+    public string? MonitorEpic(MarketMonitor monitor) =>
+        options.Markets.FirstOrDefault(m =>
+            m.Monitor is { Length: > 0 }
+                ? string.Equals(m.Monitor, monitor.Slug, StringComparison.OrdinalIgnoreCase)
+                : string.Equals(m.Name, monitor.Name, StringComparison.OrdinalIgnoreCase))?.Epic;
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         void Status(string status) => Volatile.Write(ref view, View with { Mode = options.Mode, Status = status });
@@ -67,7 +73,19 @@ public sealed class IgTrading(
                     {
                         var old = cache.Markets.FirstOrDefault(m => m.Symbol == instrument.Epic);
                         int count = old is null ? 1200 : Math.Clamp((int)(hour - cache.Hour).TotalHours + 1, 2, 1200);
-                        var candles = await client.PricesAsync(instrument.Epic, count, now, ct);
+                        Candle[] candles;
+                        try
+                        {
+                            candles = await client.PricesAsync(instrument.Epic, count, now, ct);
+                        }
+                        catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.BadRequest)
+                        {
+                            // An unavailable instrument should not prevent the other market pages refreshing.
+                            log.LogWarning("IG candles unavailable for {Epic}: {StatusCode}", instrument.Epic, ex.StatusCode);
+                            if (old is not null)
+                                refreshed.Add(old);
+                            continue;
+                        }
                         var merged = candles.Concat(old?.Candles ?? []).DistinctBy(c => c.Time)
                             .OrderBy(c => c.Time).TakeLast(1600).ToArray();
                         if (merged.Length >= 21)

@@ -12,7 +12,7 @@
 
 ![Turtle Desk dashboard with candlesticks, breakout levels, and color-coded trade markers](docs/images/dashboard.png)
 
-Turtle Desk applies Revelio Trading’s published breakout rules to historical candles. It displays the breakout level, the 10-session low, and the active stop alongside simulated trades. The screenshot uses the built-in synthetic dataset. [Revelio Trading’s strategy walkthrough](https://www.youtube.com/watch?v=H_w4c63UF2c)
+Turtle Desk applies Revelio Trading’s published breakout rules to historical candles. The chart plots the breakout level, the 10-session low, the active stop, and simulated trades. Sell markers show the result in SEK and as a percentage. Change **Simulated position (SEK)** to recalculate the monetary result and update the position size in the ledger. [Revelio Trading’s strategy walkthrough](https://www.youtube.com/watch?v=H_w4c63UF2c)
 
 | Chart marker | Meaning |
 | --- | --- |
@@ -90,6 +90,61 @@ Add the following section to your local `appsettings.Development.json` or set th
 ```
 
 Run the app and choose an IG instrument under **Chart source**. Its completed hourly candles load automatically after each hour closes. The chart and ledger show the replay for the selected instrument. Order submissions and pending confirmations are tracked separately in account-specific JSON files under `Data/`.
+
+## 🖥️ Multi-monitor workspace
+
+Open a market from the dashboard navigation to create a new tab. Move each tab into its own window and drag it to the monitor you want. Each page stays on its market, defaults to the confirmed breakout replay, and refreshes its chart and ledger when the shared IG worker publishes completed hourly candles. Each window can use its own candle range and simulated SEK position size.
+
+| Market | Local monitor | Screenshot |
+| --- | --- | --- |
+| 📊 S&P 500 | [Open S&P 500](http://localhost:5003/markets/sp500) | [View chart and ledger](docs/images/sp500.png) |
+| 💻 Nasdaq | [Open Nasdaq](http://localhost:5003/markets/nasdaq) | [View chart and ledger](docs/images/nasdaq.png) |
+| 🟡 Gold | [Open Gold](http://localhost:5003/markets/gold) | [View chart and ledger](docs/images/gold.png) |
+| ⚪ Silver | [Open Silver](http://localhost:5003/markets/silver) | [View chart and ledger](docs/images/silver.png) |
+| ₿ Bitcoin | [Open Bitcoin](http://localhost:5003/markets/bitcoin) | [View chart and ledger](docs/images/bitcoin.png) |
+
+The five market names in the sample configuration map to these pages automatically. If you use custom display names, add a `Monitor` field to each market with its URL slug (`sp500`, `nasdaq`, `gold`, `silver`, or `bitcoin`). A monitor displays a waiting message until its configured IG candles arrive. The five pages share one connection and one trading worker.
+
+### 📷 Screenshots
+
+The dashboard and all five monitor screenshots were captured from the running app with synthetic candles. Broker balances and real fills are excluded from the screenshots.
+
+<details>
+<summary>📊 S&amp;P 500</summary>
+
+![S&P 500 monitor showing the hourly chart and simulated trade ledger](docs/images/sp500.png)
+
+</details>
+
+<details>
+<summary>💻 Nasdaq</summary>
+
+![Nasdaq monitor showing the hourly chart and simulated trade ledger](docs/images/nasdaq.png)
+
+</details>
+
+<details>
+<summary>🟡 Gold</summary>
+
+![Gold monitor showing the hourly chart and simulated trade ledger](docs/images/gold.png)
+
+</details>
+
+<details>
+<summary>⚪ Silver</summary>
+
+![Silver monitor showing the hourly chart and simulated trade ledger](docs/images/silver.png)
+
+</details>
+
+<details>
+<summary>₿ Bitcoin</summary>
+
+![Bitcoin monitor showing the hourly chart and simulated trade ledger](docs/images/bitcoin.png)
+
+</details>
+
+### Enable IG orders
 
 Set `EnableOrders` to `true` and restart to submit orders to IG Demo. The worker waits for the hourly close above the previous 20-session high and the 30-session moving average. It screens out large spreads and entries that have moved substantially above the signal close. It submits a long with a broker-side stop and only tightens the stop while managing the position. Existing positions or working orders on the selected account block new entries. Use a dedicated account so another trader or integration cannot open an unrelated position at the same time.
 
