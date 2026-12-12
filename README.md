@@ -29,7 +29,7 @@ The replay permits **one open long position at a time**. The ledger records entr
 
 ## 🚀 Run locally
 
-Install the .NET 10 SDK, then run:
+Install the .NET 10 SDK, then run the following from the checkout. The repository's SDK configuration selects an installed .NET 10 feature band.
 
 ```bash
 git clone https://github.com/1x4x/walter-revelio-trading-bot.git

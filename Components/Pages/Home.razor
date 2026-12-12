@@ -2,6 +2,7 @@
 @page "/"
 @using TurtleDesk
 @using Microsoft.JSInterop
+@using System.Globalization
 @inject MarketStore Store
 @inject IJSRuntime JS
 @inject IgTrading Trading
@@ -59,6 +60,9 @@
         <section class="panel chart-panel" aria-label="Price chart">
             <div class="panel-head">
                 <div><h2>@market.Symbol <span class="badge">@(market.Daily ? "DAILY" : "INTRADAY")</span></h2><p>@market.Candles.Length.ToString("N0") candles · @(market.Daily ? "UTC trading dates" : "17:00 New York sessions")</p></div>
+                <label class="chart-size">Simulated position (SEK)
+                    <input type="number" min="1" max="1000000000" step="1" @bind="positionSek" @bind:after="UpdatePositionSize" />
+                </label>
                 <div class="range" aria-label="Visible candles">
                     @foreach (int count in new[] { 30, 60, 120, 0 })
                     {
@@ -83,11 +87,19 @@
             {
                 <div class="table-wrap">
                     <table>
-                        <thead><tr><th>Entry time</th><th>Buy price</th><th>Exit time</th><th>Sell price</th><th>Return</th><th>Exit reason</th></tr></thead>
+                        <thead><tr><th>Entry time</th><th>Buy price</th><th>Position size</th><th>Exit time</th><th>Sell price</th><th>Return</th><th>Exit reason</th></tr></thead>
                         <tbody>
                         @foreach (var trade in replay.Trades.Reverse())
                         {
-                            <tr><td>@Date(trade.EntryIndex)</td><td class="blue">@trade.Entry.ToString("N2")</td><td>@(trade.ExitIndex is int index ? Date(index) : "—")</td><td>@(trade.Exit?.ToString("N2") ?? "—")</td><td class="@(trade.Return > 0 ? "green" : trade.Return < 0 ? "red" : "")">@FormatReturn(trade.Return)</td><td>@(trade.Reason ?? "Open")</td></tr>
+                            <tr>
+                                <td>@Date(trade.EntryIndex)</td>
+                                <td class="blue">@trade.Entry.ToString("N2")</td>
+                                <td>@(ValidPositionSize is decimal size ? size.ToString("N0", Swedish) + " SEK" : "—")</td>
+                                <td>@(trade.ExitIndex is int index ? Date(index) : "—")</td>
+                                <td>@(trade.Exit?.ToString("N2") ?? "—")</td>
+                                <td class="@(trade.Return > 0 ? "green" : trade.Return < 0 ? "red" : "")">@FormatReturn(trade.Return)</td>
+                                <td>@(trade.Reason ?? "Open")</td>
+                            </tr>
                         }
                         </tbody>
                     </table>
@@ -115,6 +127,9 @@
     private string igEpic = "";
     private bool sourceChosen;
     private bool confirmed;
+    private decimal? positionSek = 10_000m;
+    private decimal? ValidPositionSize => positionSek is >= 1 and <= 1_000_000_000 ? positionSek : null;
+    private static readonly CultureInfo Swedish = CultureInfo.GetCultureInfo("sv-SE");
     private IgView ig = new("Demo", "IG is unconfigured", null, []);
     private readonly CancellationTokenSource updates = new();
     private Task? refresh;
@@ -206,6 +221,8 @@
         redraw = true;
     }
 
+    private void UpdatePositionSize() => redraw = true;
+
     private async Task Import(InputFileChangeEventArgs args)
     {
         busy = true;
@@ -260,12 +277,21 @@
             if (trade.EntryIndex >= start)
                 markers.Add(new { index = trade.EntryIndex - start, price = trade.Entry, kind = "buy" });
             if (trade.ExitIndex is int exit && exit >= start)
-                markers.Add(new { index = exit - start, price = trade.Exit, kind = trade.Return > 0 ? "win" : trade.Return < 0 ? "loss" : "flat" });
+                markers.Add(new { index = exit - start, price = trade.Exit, kind = trade.Return > 0 ? "win" : trade.Return < 0 ? "loss" : "flat", result = FormatSell(trade.Return) });
         }
         await JS.InvokeVoidAsync("turtleChart.draw", chart, market.Candles[start..], replay.Levels[start..], markers, market.Daily);
     }
 
     private string Date(int i) => market!.Candles[i].Time.UtcDateTime.ToString(market.Daily ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm 'UTC'");
     private static string FormatReturn(decimal? value) => value?.ToString("+0.00;-0.00;0.00") is string formatted ? formatted + "%" : "—";
+
+    private string FormatSell(decimal? value)
+    {
+        string percent = FormatReturn(value);
+        if (value is not decimal change || ValidPositionSize is not decimal size)
+            return percent;
+        decimal pnl = decimal.Round(size * (change / 100), 2);
+        return $"{pnl.ToString("+0.00;-0.00;0.00", Swedish)} SEK · {percent}";
+    }
 }
 

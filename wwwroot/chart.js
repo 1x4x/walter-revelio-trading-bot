@@ -96,6 +96,7 @@ window.turtleChart = {
                 ctx.stroke();
                 ctx.setLineDash([]);
             }
+            const sellLabels = [];
             for (const marker of markers) {
                 const px = x(marker.index), py = y(marker.price);
                 const buy = marker.kind === "buy";
@@ -108,6 +109,30 @@ window.turtleChart = {
                 ctx.closePath();
                 ctx.fill();
                 ctx.stroke();
+                if (marker.result)
+                    sellLabels.push({ px, py, marker });
+            }
+            const placed = [];
+            ctx.font = "600 11px system-ui";
+            for (const { px, py, marker } of sellLabels) {
+                const labelWidth = ctx.measureText(marker.result).width + 10;
+                const labelHeight = 17;
+                const candidates = [
+                    [px + 8, py - 19], [px - labelWidth - 8, py - 19],
+                    [px + 8, py + 4], [px - labelWidth - 8, py + 4]
+                ];
+                const fit = candidates.find(([lx, ly]) =>
+                    lx >= left && lx + labelWidth <= right && ly >= top && ly + labelHeight <= bottom &&
+                    !placed.some(box => lx < box.x + box.w && lx + labelWidth > box.x &&
+                        ly < box.y + box.h && ly + labelHeight > box.y));
+                if (!fit)
+                    continue;
+                const [lx, ly] = fit;
+                placed.push({ x: lx, y: ly, w: labelWidth, h: labelHeight });
+                ctx.fillStyle = "#0e1726";
+                ctx.fillRect(lx, ly, labelWidth, labelHeight);
+                ctx.fillStyle = colors[marker.kind];
+                ctx.fillText(marker.result, lx + 5, ly + labelHeight / 2);
             }
         };
         container.chartObserver?.disconnect();
@@ -128,7 +153,8 @@ window.turtleChart = {
                 date(bar.time) + (daily ? "" : " UTC"),
                 "O " + price.format(bar.open) + "   H " + price.format(bar.high),
                 "L " + price.format(bar.low) + "   C " + price.format(bar.close),
-                ...markers.filter(m => m.index === index).map(m => labels[m.kind] + " · " + price.format(m.price))
+                ...markers.filter(m => m.index === index).map(m =>
+                    labels[m.kind] + " · " + price.format(m.price) + (m.result ? " · " + m.result : ""))
             ].join("\n");
             tip.hidden = false;
             tip.style.left = Math.max(6, Math.min(event.offsetX + 12, width - tip.offsetWidth - 8)) + "px";
