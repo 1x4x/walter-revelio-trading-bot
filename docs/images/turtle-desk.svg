@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+<title>Turtle Desk</title>
+<rect x="3" y="3" width="90" height="90" rx="23" fill="#12233e" stroke="#304a70" stroke-width="2"/>
+<path d="M24 64 42 46 53 53 72 31M58 31h14v14" fill="none" stroke="#80b5ff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="24" cy="64" r="5" fill="#43dda7"/>
+</svg>
