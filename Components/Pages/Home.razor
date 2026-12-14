@@ -11,7 +11,7 @@
 
 <PageTitle>@(monitor is null ? "Turtle Desk · Breakout replay" : $"{monitor.Name} · Turtle Desk")</PageTitle>
 
-<header class="top"><a href="/" class="brand" aria-label="Turtle Desk dashboard"><span class="logo">↗</span> TURTLE<span class="brand-soft">DESK</span></a><span class="top-label">STRATEGY WORKSPACE</span></header>
+<header class="top"><a href="/" class="brand" aria-label="Turtle Desk dashboard"><span class="logo">↗</span> TURTLE<span class="brand-soft">DESK</span></a><a href="/admin" class="admin-link">IG Accounts</a></header>
 <main>
     <nav class="monitor-nav" aria-label="Open market monitors in new tabs">
         @foreach (var entry in MarketMonitor.All)
@@ -32,6 +32,10 @@
     </div>
 
     <section class="panel feed">
+        @if (Trading.ActiveProfileName is string profile)
+        {
+            <span class="badge">@profile</span>
+        }
         <div><h2>IG Markets · @ig.Mode</h2><p>@ig.Status@if (ig.Updated is DateTimeOffset updated){<span> · Updated @updated.ToString("yyyy-MM-dd HH:mm") UTC</span>}</p></div>
         @if (MonitorSlug is null)
         {

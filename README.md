@@ -64,6 +64,8 @@ Returns exclude fees and slippage. This local app simulates historical fills. Ex
 
 ## 🔌 IG Markets automation
 
+For local account switching, open **IG Accounts** at [localhost:5003/admin](http://localhost:5003/admin). Choose a vault passphrase, save a named Demo or Live profile with its five instrument EPICs, and select **Use for market data**. Profiles persist in the encrypted file `Data/ig-profiles.vault`. Unlock the vault and select a profile again after restarting. The admin page switches market data only. The server configuration below controls order submission.
+
 **Demo** routes orders to IG's paper-trading account. The app starts with order submission disabled. To connect, create an IG API key and configure your preferred IG account. Keep credentials in .NET user secrets or environment variables.
 
 ```powershell

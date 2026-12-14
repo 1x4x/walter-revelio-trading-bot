@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace TurtleDesk;
 
@@ -12,10 +13,20 @@ public sealed class IgTrading(
     IHttpClientFactory clients,
     ILogger<IgTrading> log) : BackgroundService
 {
-    private readonly IgOptions options = config.GetSection("Ig").Get<IgOptions>() ?? new();
+    private IgOptions options = config.GetSection("Ig").Get<IgOptions>() ?? new();
+    private readonly bool configuredOrders = config.GetValue<bool>("Ig:EnableOrders");
+    private readonly Channel<IgProfile> switches = Channel.CreateBounded<IgProfile>(
+        new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
     private readonly string directory = Path.Combine(host.ContentRootPath, "Data");
     private IgView view = new("Demo", "IG is unconfigured", null, []);
     public IgView View => Volatile.Read(ref view);
+    public string? ActiveProfileName { get; private set; }
+    public bool CanSwitchProfiles => !configuredOrders;
+
+    public bool ActivateProfile(IgProfile profile)
+    {
+        return CanSwitchProfiles && !profile.Options.EnableOrders && switches.Writer.TryWrite(profile);
+    }
     public string Label(string epic) => options.Markets.FirstOrDefault(m => m.Epic == epic)?.Name ?? epic;
 
     public string? MonitorEpic(MarketMonitor monitor) =>
@@ -25,6 +36,36 @@ public sealed class IgTrading(
                 : string.Equals(m.Name, monitor.Name, StringComparison.OrdinalIgnoreCase))?.Epic;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            using var account = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var running = RunAccountSafelyAsync(options, account.Token);
+            IgProfile selected;
+            try { selected = await switches.Reader.ReadAsync(ct); }
+            finally
+            {
+                await account.CancelAsync();
+                await running;
+            }
+            Volatile.Write(ref options, selected.Options);
+            ActiveProfileName = selected.Name;
+            Volatile.Write(ref view, new(selected.Options.Mode, "Switching IG account", null, []));
+        }
+    }
+
+    private async Task RunAccountSafelyAsync(IgOptions options, CancellationToken ct)
+    {
+        try { await RunAccountAsync(options, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            log.LogWarning("IG account data unavailable: {ErrorType}", ex.GetType().Name);
+            Volatile.Write(ref view, new(options.Mode, "IG account data could not be opened", null, []));
+        }
+    }
+
+    private async Task RunAccountAsync(IgOptions options, CancellationToken ct)
     {
         void Status(string status) => Volatile.Write(ref view, View with { Mode = options.Mode, Status = status });
 

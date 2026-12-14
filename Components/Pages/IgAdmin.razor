@@ -1,0 +1,145 @@
+@page "/admin"
+@inject IgProfileVault Vault
+@inject IgTrading Trading
+
+<PageTitle>IG Accounts · Turtle Desk</PageTitle>
+<header class="top">
+    <a class="brand" href="/"><span class="logo">↗</span> TURTLE<span class="brand-soft">DESK</span></a>
+</header>
+
+<main class="ig-admin">
+    <div class="intro"><div><h1>IG Accounts</h1><p>Save accounts and switch the dashboard’s IG price feed.</p></div></div>
+
+    <section class="panel admin-panel">
+        <h2>Account vault</h2>
+        <p>@(Vault.Exists ? "Enter the vault passphrase to access your saved profiles." : "Choose a passphrase of at least 12 characters to create your account vault.")</p>
+        <label>Vault passphrase
+            <input type="password" maxlength="256" autocomplete="off" @bind="passphrase" />
+        </label>
+        <div class="actions">
+            <button type="button" class="secondary" disabled="@busy" @onclick="Unlock">Unlock</button>
+            @if (unlocked)
+            {
+                <button type="button" class="secondary" disabled="@busy" @onclick="Lock">Lock</button>
+            }
+        </div>
+    </section>
+
+    @if (message is not null)
+    {
+        <p class="notice" role="status">@message</p>
+    }
+
+    @if (unlocked)
+    {
+        <section class="panel admin-panel">
+            <h2>Saved accounts</h2>
+            @if (!Trading.CanSwitchProfiles)
+            {
+                <p>Trading is enabled in the server configuration. Restart with order submission disabled to switch the price feed here.</p>
+            }
+            @if (names.Length == 0)
+            {
+                <p>No accounts saved yet.</p>
+            }
+            @foreach (var name in names)
+            {
+                <div class="admin-account"><strong>@name</strong>
+                    <button type="button" class="secondary" disabled="@(busy || !Trading.CanSwitchProfiles)" @onclick="() => Activate(name)">Use for market data</button>
+                </div>
+            }
+        </section>
+
+        <section class="panel admin-panel">
+            <h2>Save an account</h2>
+            <p>Use an existing profile name to replace its settings. Saved profiles provide market data only.</p>
+            <div class="admin-fields">
+                <label>Profile name<input maxlength="60" @bind="profileName" /></label>
+                <label>IG environment<select @bind="mode"><option>Demo</option><option>Live</option></select></label>
+                <label>IG username<input maxlength="80" autocomplete="off" @bind="username" /></label>
+                <label>IG password<input type="password" maxlength="350" autocomplete="new-password" @bind="password" /></label>
+                <label>IG API key<input type="password" maxlength="256" autocomplete="off" @bind="apiKey" /></label>
+                <label>IG account ID<input maxlength="80" @bind="accountId" /></label>
+                @foreach (var monitor in MarketMonitor.All)
+                {
+                    <label>@monitor.Name EPIC
+                        <input maxlength="30" @bind="epics[monitor.Slug]" />
+                    </label>
+                }
+            </div>
+            <button type="button" class="secondary" disabled="@busy" @onclick="Save">Save account</button>
+        </section>
+    }
+</main>
+
+@code {
+    private string passphrase = "", profileName = "", mode = "Demo", username = "", password = "", apiKey = "", accountId = "";
+    private readonly Dictionary<string, string> epics = MarketMonitor.All.ToDictionary(m => m.Slug, _ => "");
+    private string[] names = [];
+    private bool unlocked, busy;
+    private string? message;
+
+    private Task Unlock() => Run(async () =>
+    {
+        names = await Vault.ListAsync(passphrase);
+        unlocked = true;
+        message = Vault.Exists ? "Vault unlocked." : "Save your first account to create the vault.";
+    });
+
+    private void Lock()
+    {
+        unlocked = false;
+        passphrase = password = apiKey = username = accountId = "";
+        names = [];
+        message = "Vault locked.";
+    }
+
+    private Task Save() => Run(async () =>
+    {
+        if (string.IsNullOrWhiteSpace(profileName) || string.IsNullOrWhiteSpace(username) ||
+            string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(accountId))
+            throw new InvalidDataException("Enter a profile name, username, password, API key and account ID.");
+        var markets = MarketMonitor.All.Select(m => new IgInstrument(m.Name, epics[m.Slug].Trim(), "", "", 0)
+        {
+            Monitor = m.Slug
+        }).ToArray();
+        if (markets.Any(m => !System.Text.RegularExpressions.Regex.IsMatch(m.Epic, "^[A-Za-z0-9._]{6,30}$")) ||
+            markets.Select(m => m.Epic).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 5)
+            throw new InvalidDataException("Enter five distinct IG instrument EPICs.");
+
+        await Vault.SaveAsync(new IgProfile(profileName.Trim(), new IgOptions
+        {
+            Mode = mode, Identifier = username.Trim(), Password = password,
+            ApiKey = apiKey.Trim(), AccountId = accountId.Trim(), Markets = markets
+        }), passphrase);
+        names = await Vault.ListAsync(passphrase);
+        password = apiKey = "";
+        message = "Account saved. Select it above to use its market data.";
+    });
+
+    private Task Activate(string name) => Run(async () =>
+    {
+        var selected = await Vault.FindAsync(name, passphrase);
+        if (selected is null || !Trading.ActivateProfile(selected))
+            throw new InvalidDataException("The selected account could not be activated.");
+        message = $"Switching the dashboard feed to {selected.Name} ({selected.Options.Mode}).";
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy)
+            return;
+        busy = true;
+        try { await action(); }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            message = "The vault could not be unlocked with that passphrase.";
+        }
+        catch (InvalidDataException ex) { message = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            message = "The local account vault could not be opened or saved.";
+        }
+        finally { busy = false; }
+    }
+}
